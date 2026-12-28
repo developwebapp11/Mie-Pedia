@@ -1,5 +1,5 @@
 'use strict';
-/* MIE PEDIA v2.0.0 · shell — boot, login multi-cabang, navigasi, dashboard, tutup shift, antrean */
+/* MIE PEDIA v2.1.0 · shell — boot, login multi-cabang, navigasi, dashboard, tutup shift, antrean */
 
 const NAV_DEF = [
   { id: 'dashboard', ic: '📊', lbl: 'Dashboard', allow: () => isOwner() || isInduk() },
@@ -8,6 +8,7 @@ const NAV_DEF = [
   { id: 'menu', ic: '🍜', lbl: 'Menu & Resep', allow: () => isOwner() },
   { id: 'stok', ic: '📦', lbl: 'Dapur & Stok', allow: () => isOwner() || isInduk() },
   { id: 'biaya', ic: '💸', lbl: 'Biaya', allow: () => isOwner() || isInduk() },
+  { id: 'toko', ic: '🏢', lbl: 'Manajemen Toko', allow: () => isOwner() || isInduk() },
   { id: 'laporan', ic: '📈', lbl: 'Laporan', allow: () => isOwner() },
   { id: 'pengaturan', ic: '⚙️', lbl: 'Pengaturan', allow: () => isOwner() }
 ];
@@ -159,7 +160,7 @@ PAGES.dashboard = {
     const lowStok = S.bahan.filter(b => bahanStatus(b) !== 'ok').slice(0, 6);
 
     $('#pg-dashboard').innerHTML = brTabs +
-      '<div class="row wrap mb"><div class="sm muted">Ringkasan hari ini (' + tglIndo(hari) + ') · <b>' + esc(branchLabel(viewCab)) + '</b></div><span class="sp"></span><button class="btn pri" data-act="go" data-p="pos">🧾 Buka Kasir</button>' + (isOwner() ? '<button class="btn" data-act="go" data-p="laporan">📈 Laporan Lengkap</button>' : '') + '</div>' +
+      '<div class="row wrap mb"><div class="sm muted">Ringkasan hari ini (' + tglIndo(hari) + ') · <b>' + esc(branchLabel(viewCab)) + '</b></div><span class="sp"></span><button class="btn pri" data-act="go" data-p="pos">🧾 Buka Kasir</button>' + (isOwner() ? '<button class="btn" data-act="go" data-p="toko">🏢 Manajemen Toko</button><button class="btn" data-act="go" data-p="laporan">📈 Laporan Lengkap</button>' : '') + '</div>' +
       '<div class="kpis">' +
         '<div class="kpi pri"><div class="l">Penjualan Hari Ini</div><div class="v">' + rp(a.omzet) + '</div></div>' +
         '<div class="kpi"><div class="l">Pesanan Sukses</div><div class="v">' + a.n + '</div></div>' +

@@ -1,5 +1,5 @@
 'use strict';
-/* MIE PEDIA v2.0.0 · logic — resep, stok dapur utama, harga, total, agregasi multi-cabang, struk */
+/* MIE PEDIA v2.1.0 · logic — resep, stok dapur utama, harga, total, agregasi multi-cabang, notifikasi sewa & aset, struk */
 const round3 = v => Math.round(v * 1000) / 1000;
 const menuOf = id => S.menu.find(m => m.id_menu === id);
 const bahanOf = id => S.bahan.find(b => b.id_bahan === id);
@@ -50,10 +50,23 @@ function alerts() {
     });
   }
   if (isOwner()) {
+    const t = todayStr();
     S.purchases.forEach(p => {
-      if (p.status === 'BELUM LUNAS' && p.jatuh_tempo && p.jatuh_tempo <= addDaysStr(todayStr(), 3)) {
+      if (p.status === 'BELUM LUNAS' && p.jatuh_tempo && p.jatuh_tempo <= addDaysStr(t, 3)) {
         a.push({ t: 'warn', ic: '💳', x: 'Hutang ' + (p.supplier || 'supplier') + ' jatuh tempo ' + tglIndo(p.jatuh_tempo) + ' (' + rp(num(p.total) - num(p.dibayar)) + ')' });
       }
+    });
+    (S.rents || []).forEach(r => {
+      if (!r.selesai) return;
+      if (r.selesai < t) {
+        a.push({ t: 'bad', ic: '🏠', x: 'Sewa gedung [' + (r.cabang || 'SBW') + '] ' + r.nama + ' telah berakhir pada ' + tglIndo(r.selesai) });
+      } else if (r.selesai <= addDaysStr(t, 30)) {
+        a.push({ t: 'warn', ic: '🏠', x: 'Sewa gedung [' + (r.cabang || 'SBW') + '] ' + r.nama + ' jatuh tempo ' + tglIndo(r.selesai) });
+      }
+    });
+    (S.assets || []).forEach(as => {
+      if (as.kondisi === 'Rusak') a.push({ t: 'bad', ic: '🛠️', x: 'Inventaris [' + (as.cabang || 'SBW') + '] ' + as.nama + ' berstatus Rusak' });
+      else if (as.kondisi === 'Perlu Servis') a.push({ t: 'warn', ic: '🛠️', x: 'Inventaris [' + (as.cabang || 'SBW') + '] ' + as.nama + ' Perlu Servis' });
     });
   }
   const rv = Q.filter(x => x.state === 'REVIEW').length;

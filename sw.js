@@ -1,10 +1,10 @@
-/* MIE PEDIA v2.0.0 · Service Worker — aplikasi tetap terbuka tanpa internet. */
-const VER = 'miepedia-v2.0.0';
+/* MIE PEDIA v2.1.0 · Service Worker — aplikasi tetap terbuka tanpa internet. */
+const VER = 'miepedia-v2.1.0';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css',
   'js/config.js', 'js/util.js', 'js/store.js', 'js/net.js',
   'js/logic.js', 'js/shell.js', 'js/pos.js', 'js/menu.js',
-  'js/stok.js', 'js/laporan.js', 'js/admin.js',
+  'js/stok.js', 'js/toko.js', 'js/laporan.js', 'js/admin.js',
   'icons/icon-192.png', 'icons/icon-512.png'
 ];
 const XLSX_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';

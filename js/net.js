@@ -1,5 +1,5 @@
 'use strict';
-/* MIE PEDIA v2.0.0 · net — komunikasi JSON ke GAS, sinkronisasi berversi, antrean offline */
+/* MIE PEDIA v2.1.0 · net — komunikasi JSON ke GAS, sinkronisasi berversi, antrean offline */
 let _syncing = false, _flushing = false, _syncTimer = null;
 
 function gasReady() {
@@ -70,6 +70,9 @@ function applySync(d) {
   if (d.suppliers) S.suppliers = d.suppliers;
   if (d.purchases) S.purchases = d.purchases;
   if (d.expenses) S.expenses = d.expenses;
+  if (d.assets) S.assets = d.assets;
+  if (d.rents) S.rents = d.rents;
+  if (d.distribution) S.distribution = d.distribution;
   if (d.shifts) {
     S.shifts = d.shifts;
     if (S.shift) {

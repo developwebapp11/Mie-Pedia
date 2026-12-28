@@ -1,8 +1,8 @@
-/* MIE PEDIA v2.0.0 · Konfigurasi frontend. Isi GAS_URL dengan URL Web App (/exec) — bukan rahasia. */
+/* MIE PEDIA v2.1.0 · Konfigurasi frontend. Isi GAS_URL dengan URL Web App (/exec) — bukan rahasia. */
 window.CFG = {
   GAS_URL: 'https://script.google.com/macros/s/AKfycbyzfks1DmUItJSzIP5rtjhT7uX7bFCij8T_20xbQ3ob2JMSbc7Z39sjCuObrznUbmeC/exec',
   APP: 'Mie Pedia',
-  VER: '2.0.0',
+  VER: '2.1.0',
   CREDIT: '© Arraihan Academy',
   SYNC_MS: 45000,
   SHIFT_LIST: ['Pagi', 'Sore'],

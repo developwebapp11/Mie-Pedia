@@ -1,5 +1,5 @@
 'use strict';
-/* MIE PEDIA v2.0.0 · laporan — Rekap Masing-Masing Cabang (Sri Bhawono & Sidorejo) + Rekap Gabungan Jadi Satu */
+/* MIE PEDIA v2.1.0 · laporan — Rekap Masing-Masing Cabang + Gabungan + Beban Manajemen Toko (Sewa, Distribusi, Penyusutan) */
 const LP = { cabang: 'ALL', preset: 'today', from: '', to: '', data: null, rows: null, rowsTotal: 0, q: '', met: 'all', tipe: 'all', page: 0, sort: 'qty', loading: false };
 
 function lpRange(p) {
@@ -42,24 +42,29 @@ PAGES.laporan = {
   },
   out() {
     const d = LP.data; if (!d) return;
-    const a = d.agg, days = Object.keys(a.byDay).sort(), bersih = a.laba - d.biaya.total, prev = d.prev.omzet, tren = prev > 0 ? Math.round((a.omzet - prev) / prev * 100) : null;
+    const a = d.agg, days = Object.keys(a.byDay).sort();
+    const tk = d.toko || { nilaiAset: 0, nilaiBuku: 0, penyusutanBulanan: 0, penyusutanPeriode: 0, sewaBulanan: 0, sewaPeriode: 0, distribusiPeriode: 0, distribusiN: 0, distByJenis: {} };
+    const bebanToko = num(tk.sewaPeriode) + num(tk.distribusiPeriode) + num(tk.penyusutanPeriode);
+    const bersihOp = a.laba - d.biaya.total;
+    const bersih = bersihOp - bebanToko;
+    const prev = d.prev.omzet, tren = prev > 0 ? Math.round((a.omzet - prev) / prev * 100) : null;
     const mx = Math.max(1, ...days.map(k => a.byDay[k].omzet)), jams = Object.keys(a.byJam).sort(), mj = Math.max(1, ...jams.map(k => a.byJam[k].omzet));
     const menus = Object.keys(a.byMenu).map(k => a.byMenu[k]).sort((x, y) => LP.sort === 'qty' ? y.qty - x.qty : LP.sort === 'omzet' ? y.omzet - x.omzet : (y.omzet - y.hpp) - (x.omzet - x.hpp));
     const hb = m => {
-      const ks = Object.keys(m).sort((x, y) => (m[y].omzet != null ? m[y].omzet : m[y]) - (m[x].omzet != null ? m[x].omzet : m[x]));
+      const ks = Object.keys(m || {}).sort((x, y) => (m[y].omzet != null ? m[y].omzet : m[y]) - (m[x].omzet != null ? m[x].omzet : m[x]));
       const mxx = Math.max(1, ...ks.map(k => m[k].omzet != null ? m[k].omzet : m[k]));
       return ks.length ? ks.map(k => { const v = m[k].omzet != null ? m[k].omzet : m[k]; return '<div class="hb"><span class="t ell">' + esc(k) + '</span><div class="tr"><i style="width:' + v / mxx * 100 + '%"></i></div><span class="n">' + rp(v) + '</span></div>'; }).join('') : '<div class="muted sm">Tidak ada data.</div>';
     };
 
     const totOmzetAll = (d.perCabang || []).reduce((s, c) => s + num(c.omzet), 0) || 1;
     const perCabCard = d.cabang === 'ALL' && d.perCabang && d.perCabang.length
-      ? '<div class="card mb"><h3>Rekap Masing-Masing Cabang &amp; Gabungan</h3><div class="tw"><table class="tbl"><thead><tr><th>Cabang</th><th>Tipe</th><th class="r">Pesanan</th><th class="r">Penjualan</th><th class="r">Porsi</th><th class="r">HPP</th><th class="r">Laba Kotor</th><th class="r">Biaya</th><th class="r">Laba Bersih</th></tr></thead><tbody>' +
+      ? '<div class="card mb"><h3>Rekap Masing-Masing Cabang &amp; Gabungan (Termasuk Sewa, Distribusi &amp; Penyusutan)</h3><div class="tw"><table class="tbl"><thead><tr><th>Cabang</th><th>Tipe</th><th class="r">Trx</th><th class="r">Penjualan</th><th class="r">HPP</th><th class="r">Biaya Op</th><th class="r">Sewa</th><th class="r">Distribusi</th><th class="r">Susut</th><th class="r">Laba Bersih</th></tr></thead><tbody>' +
         d.perCabang.map(c => {
           const pct = Math.round(num(c.omzet) / totOmzetAll * 100);
-          return '<tr class="click" data-act="lpCab" data-c="' + esc(c.id_cabang) + '"><td><b>' + esc(c.nama) + '</b></td><td><span class="chip ' + (c.tipe === 'INDUK' ? 'pri' : 'info') + '">' + esc(c.tipe) + '</span></td><td class="r">' + c.n + '</td><td class="r b">' + rp(c.omzet) + '</td><td class="r"><span class="chip">' + pct + '%</span></td><td class="r">' + rp(c.hpp) + '</td><td class="r">' + rp(c.laba) + '</td><td class="r">' + rp(c.biaya) + '</td><td class="r b" style="color:' + (c.bersih < 0 ? 'var(--bad)' : 'var(--ok)') + '">' + rp(c.bersih) + '</td></tr>';
+          return '<tr class="click" data-act="lpCab" data-c="' + esc(c.id_cabang) + '"><td><b>' + esc(c.nama) + '</b> <span class="xs muted">(' + pct + '%)</span></td><td><span class="chip ' + (c.tipe === 'INDUK' ? 'pri' : 'info') + '">' + esc(c.tipe) + '</span></td><td class="r">' + c.n + '</td><td class="r b">' + rp(c.omzet) + '</td><td class="r">' + rp(c.hpp) + '</td><td class="r">' + rp(c.biaya) + '</td><td class="r">' + rp(c.sewa || 0) + '</td><td class="r">' + rp(c.distribusi || 0) + '</td><td class="r">' + rp(c.penyusutan || 0) + '</td><td class="r b" style="color:' + (c.bersih < 0 ? 'var(--bad)' : 'var(--ok)') + '">' + rp(c.bersih) + '</td></tr>';
         }).join('') +
-        (d.biayaUmum ? '<tr><td colspan="7" class="muted sm">Biaya Umum / Gabungan (tidak dibebankan ke satu cabang)</td><td class="r">' + rp(d.biayaUmum) + '</td><td class="r muted">−' + rp(d.biayaUmum) + '</td></tr>' : '') +
-        '<tr class="totrow"><td colspan="2">TOTAL GABUNGAN</td><td class="r">' + a.n + '</td><td class="r">' + rp(a.omzet) + '</td><td class="r">100%</td><td class="r">' + rp(a.hpp) + '</td><td class="r">' + rp(a.laba) + '</td><td class="r">' + rp(d.biaya.total) + '</td><td class="r">' + rp(bersih) + '</td></tr>' +
+        (d.biayaUmum ? '<tr><td colspan="5" class="muted sm">Biaya Umum / Gabungan (lintas cabang)</td><td class="r">' + rp(d.biayaUmum) + '</td><td colspan="3"></td><td class="r muted">−' + rp(d.biayaUmum) + '</td></tr>' : '') +
+        '<tr class="totrow"><td colspan="2">TOTAL GABUNGAN</td><td class="r">' + a.n + '</td><td class="r">' + rp(a.omzet) + '</td><td class="r">' + rp(a.hpp) + '</td><td class="r">' + rp(d.biaya.total) + '</td><td class="r">' + rp(tk.sewaPeriode) + '</td><td class="r">' + rp(tk.distribusiPeriode) + '</td><td class="r">' + rp(tk.penyusutanPeriode) + '</td><td class="r">' + rp(bersih) + '</td></tr>' +
         '</tbody></table></div></div>'
       : '';
 
@@ -70,10 +75,10 @@ PAGES.laporan = {
         '<div class="kpi"><div class="l">HPP bahan</div><div class="v">' + rp(a.hpp) + '</div></div>' +
         '<div class="kpi"><div class="l">Laba kotor</div><div class="v" style="color:var(--ok)">' + rp(a.laba) + '</div></div>' +
         '<div class="kpi"><div class="l">Biaya operasional</div><div class="v">' + rp(d.biaya.total) + '</div></div>' +
-        '<div class="kpi"><div class="l">Laba bersih</div><div class="v" style="color:' + (bersih < 0 ? 'var(--bad)' : 'var(--ok)') + '">' + rp(bersih) + '</div></div>' +
+        '<div class="kpi"><div class="l">Beban Toko (Sewa+Dist+Susut)</div><div class="v" style="color:var(--warn)">' + rp(bebanToko) + '</div></div>' +
+        '<div class="kpi"><div class="l">Laba Bersih Lengkap</div><div class="v" style="color:' + (bersih < 0 ? 'var(--bad)' : 'var(--ok)') + '">' + rp(bersih) + '</div></div>' +
         '<div class="kpi"><div class="l">Pesanan</div><div class="v">' + a.n + (a.voids ? ' <span class="xs muted">+' + a.voids + ' void</span>' : '') + '</div></div>' +
         '<div class="kpi"><div class="l">Rata-rata / pesanan</div><div class="v">' + rp(a.n ? a.omzet / a.n : 0) + '</div></div>' +
-        '<div class="kpi"><div class="l">Diskon</div><div class="v">' + rp(a.diskon) + '</div></div>' +
       '</div>' +
       perCabCard +
       '<div class="two">' +
@@ -82,12 +87,17 @@ PAGES.laporan = {
       '</div>' +
       '<div class="card mb"><div class="row wrap mb"><h3 style="margin:0">Performa menu</h3><span class="sp"></span><div class="seg no-print" style="max-width:300px">' + [['qty', 'Porsi'], ['omzet', 'Omzet'], ['laba', 'Laba']].map(x => '<button class="' + (LP.sort === x[0] ? 'on' : '') + '" data-act="lpSort" data-k="' + x[0] + '">' + x[1] + '</button>').join('') + '</div></div>' + (menus.length ? '<div class="tw"><table class="tbl"><thead><tr><th>#</th><th>Menu</th><th class="r">Porsi</th><th class="r">Omzet</th><th class="r">HPP</th><th class="r">Laba</th><th class="r">Margin</th></tr></thead><tbody>' + menus.slice(0, 50).map((m, i) => { const lb = m.omzet - m.hpp, pc = m.omzet ? Math.round(lb / m.omzet * 100) : 0; return '<tr><td class="muted">' + (i + 1) + '</td><td><b>' + esc(m.nama) + '</b></td><td class="r">' + fq(m.qty) + '</td><td class="r">' + rp(m.omzet) + '</td><td class="r">' + rp(m.hpp) + '</td><td class="r b">' + rp(lb) + '</td><td class="r"><span class="chip ' + (pc >= 40 ? 'ok' : pc >= 20 ? 'warn' : 'bad') + '">' + pc + '%</span></td></tr>'; }).join('') + '</tbody></table></div>' : '<div class="muted sm">Belum ada penjualan pada periode ini.</div>') + '</div>' +
       '<div class="two">' +
-        '<div class="card"><h3>Biaya operasional <span class="chip">' + rp(d.biaya.total) + '</span></h3>' + hb(d.biaya.byKat) + '</div>' +
-        '<div class="card"><h3>Kas &amp; Pembelian Dapur Utama</h3><div class="list">' +
+        '<div class="card"><h3>Manajemen Toko (Aset, Sewa &amp; Distribusi)</h3><div class="list">' +
+          '<div class="it"><span class="sp">Nilai buku aset saat ini <span class="xs muted">(perolehan ' + rp(tk.nilaiAset) + ')</span></span><b>' + rp(tk.nilaiBuku) + '</b></div>' +
+          '<div class="it"><span class="sp">Beban penyusutan periode ini <span class="xs muted">(' + rp(tk.penyusutanBulanan) + '/bln)</span></span><b>' + rp(tk.penyusutanPeriode) + '</b></div>' +
+          '<div class="it"><span class="sp">Amortisasi sewa gedung periode ini <span class="xs muted">(' + rp(tk.sewaBulanan) + '/bln)</span></span><b>' + rp(tk.sewaPeriode) + '</b></div>' +
+          '<div class="it"><span class="sp">Transport &amp; distribusi (' + (tk.distribusiN || 0) + ' perjalanan)</span><b>' + rp(tk.distribusiPeriode) + '</b></div>' +
+          '<div class="it"><span class="sp"><b>Total Beban Manajemen Toko</b></span><b style="color:var(--warn)">' + rp(bebanToko) + '</b></div>' +
+        '</div>' + (Object.keys(tk.distByJenis || {}).length ? '<h3 style="margin-top:12px">Rincian Transport &amp; Distribusi</h3>' + hb(tk.distByJenis) : '') + '</div>' +
+        '<div class="card"><h3>Biaya Operasional &amp; Kas Dapur Utama</h3>' + hb(d.biaya.byKat) + '<div class="list mt">' +
           '<div class="it"><span class="sp">Belanja bahan dapur utama</span><b>' + rp(d.belanja.total) + '</b></div>' +
           '<div class="it"><span class="sp">Hutang supplier (semua)</span><b style="color:' + (d.hutang.total ? 'var(--warn)' : 'inherit') + '">' + rp(d.hutang.total) + '</b></div>' +
-          '<div class="it"><span class="sp">Shift ditutup</span><b>' + d.shifts.length + '</b></div>' +
-          '<div class="it"><span class="sp">Total selisih kas</span><b style="color:' + (d.shifts.reduce((s, x) => s + x.selisih, 0) === 0 ? 'var(--ok)' : 'var(--bad)') + '">' + rp(d.shifts.reduce((s, x) => s + x.selisih, 0)) + '</b></div>' +
+          '<div class="it"><span class="sp">Shift ditutup (' + d.shifts.length + ') · Total selisih kas</span><b style="color:' + (d.shifts.reduce((s, x) => s + x.selisih, 0) === 0 ? 'var(--ok)' : 'var(--bad)') + '">' + rp(d.shifts.reduce((s, x) => s + x.selisih, 0)) + '</b></div>' +
         '</div>' + (d.shifts.filter(x => x.selisih).length ? '<div class="hint mt">Shift dengan selisih: ' + d.shifts.filter(x => x.selisih).map(x => esc(tglIndo(x.tgl).slice(0, -5) + ' [' + x.cabang + '] ' + x.nama + ' (' + rp(x.selisih) + ')')).join(' · ') + '</div>' : '') + '</div>' +
       '</div></div>' +
       '<div class="card no-print"><div class="row wrap mb"><h3 style="margin:0">Daftar transaksi</h3><span class="sp"></span>' + (LP.rows ? '' : '<button class="btn" data-act="lpTrx">Muat daftar transaksi</button>') + '</div><div id="lpTx">' + (LP.rows ? lpTxHTML() : '<div class="muted sm">Muat untuk mencari &amp; memfilter pesanan pada periode ini.</div>') + '</div></div>';
@@ -134,15 +144,23 @@ ACT.lpPg = el => { LP.page += +el.dataset.d; lpRedraw(); };
 
 ACT.lpCSV = () => {
   const d = LP.data; if (!d) return toast('Tampilkan laporan dulu', 'bad'); const a = d.agg;
-  const rows = [['LAPORAN ' + (d.nama_cabang || cfg().namaUsaha)], ['Periode', d.from, d.to], [], ['Ringkasan'], ['Penjualan', a.omzet], ['HPP', a.hpp], ['Laba kotor', a.laba], ['Biaya operasional', d.biaya.total], ['Laba bersih', a.laba - d.biaya.total], ['Pesanan', a.n]];
+  const tk = d.toko || { nilaiAset: 0, nilaiBuku: 0, penyusutanPeriode: 0, sewaPeriode: 0, distribusiPeriode: 0 };
+  const bebanToko = num(tk.sewaPeriode) + num(tk.distribusiPeriode) + num(tk.penyusutanPeriode);
+  const rows = [
+    ['LAPORAN ' + (d.nama_cabang || cfg().namaUsaha)], ['Periode', d.from, d.to], [],
+    ['Ringkasan'], ['Penjualan', a.omzet], ['HPP', a.hpp], ['Laba kotor', a.laba],
+    ['Biaya operasional', d.biaya.total], ['Amortisasi sewa gedung', tk.sewaPeriode],
+    ['Transport & distribusi', tk.distribusiPeriode], ['Penyusutan inventaris', tk.penyusutanPeriode],
+    ['Laba bersih lengkap', a.laba - d.biaya.total - bebanToko], ['Nilai buku aset saat ini', tk.nilaiBuku], ['Pesanan', a.n]
+  ];
   if (d.cabang === 'ALL' && d.perCabang) {
-    rows.push([], ['Rekap Per Cabang', 'Tipe', 'Pesanan', 'Penjualan', 'HPP', 'Laba Kotor', 'Biaya', 'Laba Bersih']);
-    d.perCabang.forEach(c => rows.push([c.nama, c.tipe, c.n, c.omzet, c.hpp, c.laba, c.biaya, c.bersih]));
+    rows.push([], ['Rekap Per Cabang', 'Tipe', 'Pesanan', 'Penjualan', 'HPP', 'Laba Kotor', 'Biaya Op', 'Sewa', 'Distribusi', 'Penyusutan', 'Laba Bersih']);
+    d.perCabang.forEach(c => rows.push([c.nama, c.tipe, c.n, c.omzet, c.hpp, c.laba, c.biaya, c.sewa || 0, c.distribusi || 0, c.penyusutan || 0, c.bersih]));
   }
   rows.push([], ['Menu', 'Porsi', 'Omzet', 'HPP', 'Laba']);
   Object.keys(a.byMenu).map(k => a.byMenu[k]).sort((x, y) => y.qty - x.qty).forEach(m => rows.push([m.nama, m.qty, m.omzet, m.hpp, m.omzet - m.hpp]));
   rows.push([], ['Per hari', 'Pesanan', 'Penjualan', 'HPP']); Object.keys(a.byDay).sort().forEach(k => rows.push([k, a.byDay[k].n, a.byDay[k].omzet, a.byDay[k].hpp]));
-  rows.push([], ['Biaya', 'Jumlah']); Object.keys(d.biaya.byKat).forEach(k => rows.push([k, d.biaya.byKat[k]]));
+  rows.push([], ['Biaya Operasional', 'Jumlah']); Object.keys(d.biaya.byKat).forEach(k => rows.push([k, d.biaya.byKat[k]]));
   if (LP.rows) {
     rows.push([], ['Waktu', 'No', 'Cabang', 'Kasir', 'Tipe', 'Meja', 'Pelanggan', 'Bayar', 'Subtotal', 'Diskon', 'Pajak', 'Total', 'HPP', 'Status', 'Pesanan']);
     LP.rows.forEach(t => rows.push([t.tanggal_waktu, t.no_pesanan, t.cabang || 'SBW', t.kasir, t.tipe, t.meja, t.pelanggan, t.metode_bayar, t.subtotal, t.diskon, t.pajak, t.total, t.hpp, t.status, (t.items || []).map(i => i.qty + 'x ' + i.nama).join('; ')]));

@@ -1,5 +1,5 @@
 'use strict';
-/* MIE PEDIA v2.0.0 · store — state lokal, IndexedDB cache, antrean offline, helper cabang */
+/* MIE PEDIA v2.1.0 · store — state lokal, IndexedDB cache, antrean offline, helper cabang */
 const PAGES = {}, ACT = {}, INP = {}, CHG = {};
 const TIPE = ['Dine In', 'Take Away', 'Online'];
 const METODE = ['Tunai', 'QRIS', 'Debit', 'Transfer'];
@@ -25,6 +25,9 @@ const DEFAULT_STATE = () => ({
   suppliers: [],
   purchases: [],
   expenses: [],
+  assets: [],
+  rents: [],
+  distribution: [],
   shifts: [],
   users: [],
   trx: [],

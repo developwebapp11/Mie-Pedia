@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#c2410c">
-<meta name="description" content="MIE PEDIA — Kasir & Inventori Multi-Cabang (Sri Bhawono Induk & Sidorejo Cabang). Offline-capable.">
-<title>MIE PEDIA — Kasir &amp; Inventori Multi-Cabang</title>
+<meta name="description" content="MIE PEDIA — Kasir, Inventori & Manajemen Toko Multi-Cabang (Sri Bhawono Induk & Sidorejo Cabang). Offline-capable.">
+<title>MIE PEDIA — Kasir &amp; Manajemen Toko Multi-Cabang</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -20,7 +20,7 @@
     <div class="lhead">
       <div class="logo">🍜</div>
       <h1>MIE PEDIA</h1>
-      <div class="cap">Kasir &amp; Inventori Multi-Cabang</div>
+      <div class="cap">Kasir &amp; Manajemen Toko Multi-Cabang</div>
       <span class="pill" id="netPill"><i class="dot"></i><span>Online</span></span>
     </div>
     <div id="lgCfg" class="err hidden">⚠ Konfigurasi belum lengkap: isi <b>GAS_URL</b> di <code>js/config.js</code> dengan URL Web App (/exec), lalu unggah ulang ke GitHub.</div>
@@ -77,6 +77,7 @@
       <section class="pg" id="pg-menu"></section>
       <section class="pg" id="pg-stok"></section>
       <section class="pg" id="pg-biaya"></section>
+      <section class="pg" id="pg-toko"></section>
       <section class="pg" id="pg-laporan"></section>
       <section class="pg" id="pg-pengaturan"></section>
     </div>
@@ -95,6 +96,7 @@
 <script src="js/pos.js" defer></script>
 <script src="js/menu.js" defer></script>
 <script src="js/stok.js" defer></script>
+<script src="js/toko.js" defer></script>
 <script src="js/laporan.js" defer></script>
 <script src="js/admin.js" defer></script>
 <script>window.addEventListener('DOMContentLoaded',function(){document.getElementById('lgCredit').textContent=CFG.CREDIT;document.getElementById('stVer').textContent='MIE PEDIA v'+CFG.VER+' · '+CFG.CREDIT;boot().catch(function(e){console.error(e);document.getElementById('boot').innerHTML='<div class="err" style="max-width:420px">Gagal memuat aplikasi: '+String(e&&e.message||e)+'</div>';});});</script>

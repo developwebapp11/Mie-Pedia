@@ -1,103 +1,175 @@
 'use strict';
-/* MIE PEDIA · net — API, antrean offline (idempoten), sinkron berbasis versi */
-let ONLINE = navigator.onLine, flushing = false, syncing = false;
-class NetErr extends Error {}
-function setOnline(v) { if (ONLINE !== v) { ONLINE = v; updateStatus(); if (v) { flushSoon(); syncSoon(); } } }
+/* MIE PEDIA v2.0.0 · net — komunikasi JSON ke GAS, sinkronisasi berversi, antrean offline */
+let _syncing = false, _flushing = false, _syncTimer = null;
 
-async function API(action, data, opt) {
-  opt = opt || {};
-  if (!CFG.GAS_URL || /GANTI/.test(CFG.GAS_URL)) throw new Error('GAS_URL belum diisi di js/config.js');
-  const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), opt.timeout || 30000); let res;
-  try {
-    res = await fetch(CFG.GAS_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, data: data || {}, token: opt.noAuth ? undefined : (opt.token || S.token) }), signal: ctl.signal });
-  } catch (e) { clearTimeout(to); setOnline(false); throw new NetErr('Tidak dapat terhubung ke server.'); }
-  clearTimeout(to); let j;
-  try { j = await res.json(); } catch (e) { setOnline(false); throw new NetErr('Respons server tidak valid. Pastikan deployment: Execute as "Me", akses "Anyone".'); }
-  setOnline(true); return j;
+function gasReady() {
+  return !!(window.CFG && CFG.GAS_URL && /^https:\/\/script\.google\.com\/macros\/s\/.+\/exec/.test(CFG.GAS_URL));
 }
-// Panggilan langsung dari UI (butuh internet). Melempar Error berisi pesan ramah.
+function needNet(e) {
+  const m = String(e && e.message || e || 'Gagal terhubung ke server');
+  if (/Failed to fetch|NetworkError|Load failed|AbortError|offline/i.test(m)) return 'Tidak ada koneksi internet. Coba lagi saat online.';
+  return m;
+}
+
 async function call(action, data, opt) {
-  const j = await API(action, data, opt);
-  if (!j.success) { if (j.code === 'SESI_HABIS') needRelogin(); throw new Error(j.message || 'Gagal'); }
-  return j;
-}
-const needNet = e => e instanceof NetErr ? 'Fitur ini butuh internet. Sambungkan lalu coba lagi.' : e.message;
-
-/* ---------- antrean ---------- */
-const flushSoon = debounce(() => flushQ(), 300), syncSoon = debounce(() => syncNow(), 600);
-function enqueue(action, data, label) {
-  const it = { id: uid('Q'), action, data, label: label || action, ts: Date.now(), state: 'WAIT', tries: 0, user: S.user && S.user.username };
-  Q.push(it); saveQ(); applyEffect(it); saveState(); flushSoon(); return it;
-}
-async function tokenFor(it) { if (S.user && it.user === S.user.username && S.token) return S.token; const r = await kv.get('tok:' + it.user); return r && r.token; }
-async function flushQ() {
-  if (flushing || !Q.some(x => x.state === 'WAIT')) return; flushing = true; updateStatus();
+  opt = opt || {};
+  if (!gasReady()) throw new Error('GAS_URL di js/config.js belum diisi.');
+  const ctrl = new AbortController();
+  const to = setTimeout(() => ctrl.abort(), opt.timeout || 25000);
   try {
-    for (;;) {
-      const it = Q.find(x => x.state === 'WAIT'); if (!it) break;
-      const tk = await tokenFor(it);
-      if (!tk) { rejectItem(it, 'Sesi ' + it.user + ' tidak ada. Masuk sebagai ' + it.user + ' untuk mengirim.'); continue; }
-      let res; try { res = await API(it.action, it.data, { token: tk, timeout: 40000 }); } catch (e) { if (e instanceof NetErr) break; rejectItem(it, e.message); continue; }
-      it.tries++;
-      if (res.success) { Q = Q.filter(x => x !== it); onQueued(it, res); saveQ(); }
-      else if (res.code === 'SESI_HABIS') { if (S.user && it.user === S.user.username) { needRelogin(); saveQ(); break; } rejectItem(it, 'Sesi ' + it.user + ' berakhir — masuk sebagai ' + it.user + ' untuk mengirim.'); }
-      else rejectItem(it, res.message);
+    const res = await fetch(CFG.GAS_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action, token: S.token || '', data: data || {} }),
+      signal: ctrl.signal
+    });
+    const txt = await res.text();
+    let j;
+    try { j = JSON.parse(txt); } catch (_) { throw new Error('Respon server tidak valid. Pastikan Web App di-deploy ulang (Anyone).'); }
+    if (!j.success) {
+      if (j.code === 'SESI_HABIS') {
+        toast('Sesi berakhir, silakan masuk kembali', 'bad');
+        resetSession();
+        showLogin();
+      }
+      throw new Error(j.message || 'Permintaan gagal');
     }
-  } finally { flushing = false; updateStatus(); }
-  if (!Q.some(x => x.state === 'WAIT')) syncSoon();
-}
-function rejectItem(it, msg) { it.state = 'REVIEW'; it.err = msg; S.vers.Bahan = -1; saveQ(); saveState(); }
-function onQueued(it, res) {
-  const d = res.data || {};
-  if (it.action === 'trx.save' && d.trx) upsertTrx(d.trx);
-  if (it.action === 'shift.close' && d.shift) { if (S.shift && S.shift.id_shift === d.shift.id_shift) S.shift = d.shift; const i = S.shifts.findIndex(x => x.id_shift === d.shift.id_shift); if (i >= 0) S.shifts[i] = d.shift; }
-  saveState(); syncSoon(); if (window.refresh) refresh();
-}
-function applyEffect(it) {
-  const d = it.data;
-  if (it.action === 'trx.save') localDeduct(d.items, 1);
-  else if (it.action === 'stock.ops') d.ops.forEach(op => { const b = bahanOf(op.id_bahan); if (!b) return; if (op.type === 'WASTE') b.stok = round3(num(b.stok) - num(op.qty)); else if (op.type === 'OPNAME') b.stok = num(op.fisik); });
-  else if (it.action === 'purchase.save') d.items.forEach(i => { const b = bahanOf(i.id_bahan); if (b) b.stok = round3(num(b.stok) + num(i.qty)); });
-  else if (it.action === 'menu.tersedia') { const m = menuOf(d.id_menu); if (m) m.tersedia = d.tersedia !== false; }
-}
-const reapplyQueue = () => Q.filter(x => x.state === 'WAIT').forEach(applyEffect);
-function upsertTrx(t) { delete t._local; t.items = t.items || []; const i = S.trx.findIndex(x => x.id_transaksi === t.id_transaksi); if (i >= 0) { S.trx[i] = Object.assign(S.trx[i], t); delete S.trx[i]._local; } else S.trx.push(t); }
-
-/* ---------- sinkron ---------- */
-function normMenu(m) { m.harga = num(m.harga); m.opsi = parseJ(m.opsi); m.resep = parseJ(m.resep); m.tersedia = isOn(m.tersedia); m.urut = num(m.urut); return m; }
-async function syncNow() {
-  if (syncing || flushing || !S.token || !S.user) return;
-  if (Q.some(x => x.state === 'WAIT')) return flushQ();
-  syncing = true; updateStatus();
-  try {
-    const res = await API('sync', { vers: S.vers, trxRow: S.trxRow, logRow: S.logRow, hari: S.hari }, { timeout: 40000 });
-    if (res.success) mergeSync(res.data); else if (res.code === 'SESI_HABIS') needRelogin();
-  } catch (e) {} finally { syncing = false; updateStatus(); }
-}
-function mergeSync(d) {
-  let bahanBaru = false;
-  ['cfg', 'suppliers', 'purchases', 'expenses', 'shifts', 'users'].forEach(k => { if (d[k] !== undefined) S[k] = d[k]; });
-  if (d.menu) S.menu = d.menu.map(normMenu).sort((a, b) => a.urut - b.urut || a.nama.localeCompare(b.nama));
-  if (d.bahan) { S.bahan = d.bahan.sort((a, b) => a.nama.localeCompare(b.nama)); bahanBaru = true; }
-  Object.assign(S.vers, d.vers); S.hari = d.hari;
-  if (d.trx) {
-    if (d.trx.reset) { const lokal = S.trx.filter(t => t._local); S.trx = d.trx.rows; lokal.forEach(l => { if (!S.trx.some(x => x.id_transaksi === l.id_transaksi)) S.trx.push(l); }); }
-    else d.trx.rows.forEach(upsertTrx);
-    S.trxRow = d.trx.row; (d.trx.voids || []).forEach(v => { const t = S.trx.find(x => x.id_transaksi === v.id_transaksi); if (t) Object.assign(t, v); });
-    if (d.trx.more) syncSoon();
+    return j;
+  } finally {
+    clearTimeout(to);
   }
-  if (d.logs) { if (d.logs.reset) S.logs = d.logs.rows; else S.logs = S.logs.concat(d.logs.rows).slice(-600); S.logRow = d.logs.row; if (d.logs.more) syncSoon(); }
-  const hari = todayStr(); S.trx = S.trx.filter(t => String(t.tanggal_waktu).substr(0, 10) >= addDaysStr(hari, -1));
-  if (bahanBaru || d.menu) reapplyQueue();
-  S.lastSync = Date.now(); saveState(); if (window.refresh) refresh();
 }
-async function ping() {
-  if (ONLINE && !Q.some(x => x.state === 'WAIT')) return;
-  try { const r = await fetch(CFG.GAS_URL + '?ping=' + Date.now(), { cache: 'no-store' }); if (r.ok) { setOnline(true); flushSoon(); syncSoon(); } } catch (e) { setOnline(false); }
+
+async function pingServer() {
+  if (!gasReady()) return null;
+  try {
+    const r = await fetch(CFG.GAS_URL, { method: 'GET' });
+    const j = await r.json();
+    if (j && j.success && j.data) {
+      if (Array.isArray(j.data.branches) && j.data.branches.length) {
+        S.branches = j.data.branches;
+        saveState();
+      }
+      return j.data;
+    }
+  } catch (_) {}
+  return null;
 }
-function startLoops() {
-  setInterval(() => { if (document.hidden) return; if (Q.some(x => x.state === 'WAIT')) flushQ(); else if (S.token && Date.now() - S.lastSync > CFG.SYNC_MS - 1000) syncNow(); }, 15000);
-  setInterval(ping, 20000);
-  addEventListener('online', ping); addEventListener('offline', () => setOnline(false));
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { ping(); if (S.token) syncSoon(); } });
+
+function applySync(d) {
+  if (!d) return;
+  if (d.vers) S.vers = Object.assign({}, S.vers, d.vers);
+  if (d.hari) S.hari = d.hari;
+  if (d.cfg) S.cfg = Object.assign({}, S.cfg, d.cfg);
+  if (d.branches) S.branches = d.branches;
+  if (d.menu) S.menu = d.menu.map(m => Object.assign({}, m, {
+    opsi: typeof m.opsi === 'string' ? safeParseArr(m.opsi) : (m.opsi || []),
+    resep: typeof m.resep === 'string' ? safeParseArr(m.resep) : (m.resep || [])
+  }));
+  if (d.bahan) S.bahan = d.bahan;
+  if (d.suppliers) S.suppliers = d.suppliers;
+  if (d.purchases) S.purchases = d.purchases;
+  if (d.expenses) S.expenses = d.expenses;
+  if (d.shifts) {
+    S.shifts = d.shifts;
+    if (S.shift) {
+      const hit = S.shifts.find(x => x.id_shift === S.shift.id_shift);
+      if (hit) S.shift = hit.status === 'TUTUP' ? null : hit;
+    }
+  }
+  if (d.users) S.users = d.users;
+  if (d.trx) {
+    S.trxRow = d.trx.row || S.trxRow;
+    if (d.trx.reset) {
+      const pending = S.trx.filter(x => x._local);
+      const map = new Map();
+      (d.trx.rows || []).forEach(r => map.set(r.id_transaksi, r));
+      pending.forEach(p => { if (!map.has(p.id_transaksi)) map.set(p.id_transaksi, p); });
+      S.trx = Array.from(map.values());
+    } else if (d.trx.rows && d.trx.rows.length) {
+      const map = new Map(S.trx.map(x => [x.id_transaksi, x]));
+      d.trx.rows.forEach(r => map.set(r.id_transaksi, r));
+      S.trx = Array.from(map.values());
+    }
+    (d.trx.voids || []).forEach(v => {
+      const hit = S.trx.find(x => x.id_transaksi === v.id_transaksi);
+      if (hit) Object.assign(hit, v);
+    });
+  }
+  if (d.logs) {
+    S.logRow = d.logs.row || S.logRow;
+    if (d.logs.reset) S.logs = d.logs.rows || [];
+    else if (d.logs.rows && d.logs.rows.length) S.logs = S.logs.concat(d.logs.rows).slice(-500);
+  }
+  S.lastSync = Date.now();
+  saveState();
 }
+function safeParseArr(s) { try { const v = JSON.parse(s || '[]'); return Array.isArray(v) ? v : []; } catch (_) { return []; } }
+
+async function syncNow() {
+  if (!S.token || _syncing) return;
+  _syncing = true;
+  updateStatusUI('Menyinkronkan…', 'warn');
+  try {
+    await flushQueue();
+    const r = await call('sync', { vers: S.vers, trxRow: S.trxRow, logRow: S.logRow, hari: S.hari });
+    applySync(r.data);
+    updateStatusUI('Tersinkron · ' + nowStr().substr(11, 5), 'ok');
+    refreshLivePage();
+  } catch (e) {
+    updateStatusUI(navigator.onLine ? 'Gagal sinkron' : 'Mode offline', 'bad');
+  } finally {
+    _syncing = false;
+    updateBadges();
+  }
+}
+
+function enqueue(action, data, label) {
+  Q.push({ id: uid('Q'), action, data, label: label || action, ts: nowStr(), state: 'WAIT', err: '' });
+  saveState();
+  updateBadges();
+  if (navigator.onLine) flushQueue();
+}
+
+async function flushQueue() {
+  if (_flushing || !S.token || !navigator.onLine) return;
+  const wait = Q.filter(x => x.state === 'WAIT');
+  if (!wait.length) return;
+  _flushing = true;
+  try {
+    for (const item of wait) {
+      try {
+        await call(item.action, item.data, { timeout: 30000 });
+        Q = Q.filter(x => x.id !== item.id);
+        if (item.action === 'trx.save') {
+          const hit = S.trx.find(t => t.id_transaksi === item.data.id_transaksi);
+          if (hit) delete hit._local;
+        }
+        saveState();
+      } catch (e) {
+        const msg = String(e && e.message || e);
+        if (/Failed to fetch|NetworkError|Load failed|AbortError/i.test(msg)) break;
+        item.state = 'REVIEW';
+        item.err = msg;
+        saveState();
+      }
+    }
+  } finally {
+    _flushing = false;
+    updateBadges();
+  }
+}
+
+function updateStatusUI(text, cls) {
+  const el = $('#stSync');
+  if (el) { el.className = 'stsync ' + (cls || 'ok'); el.querySelector('span').textContent = text; }
+  const np = $('#netPill');
+  if (np) { np.classList.toggle('off', !navigator.onLine); np.querySelector('span').textContent = navigator.onLine ? 'Online' : 'Offline'; }
+}
+
+function startSyncLoop() {
+  clearInterval(_syncTimer);
+  _syncTimer = setInterval(() => { if (S.token && navigator.onLine) syncNow(); }, (CFG && CFG.SYNC_MS) || 45000);
+}
+window.addEventListener('online', () => { updateStatusUI('Kembali online…', 'warn'); if (S.token) syncNow(); });
+window.addEventListener('offline', () => { updateStatusUI('Mode offline (data tersimpan di perangkat)', 'bad'); });

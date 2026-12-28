@@ -1,7 +1,7 @@
 {
-  "name": "MIE PEDIA — Kasir & Inventori",
+  "name": "MIE PEDIA — Kasir & Inventori Multi-Cabang",
   "short_name": "Mie Pedia",
-  "description": "Kasir dan inventori F&B yang tetap jalan tanpa internet",
+  "description": "Kasir & Inventori Dapur Utama (Sri Bhawono Induk & Sidorejo Cabang) yang tetap jalan tanpa internet",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

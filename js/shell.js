@@ -1,193 +1,350 @@
 'use strict';
-/* MIE PEDIA · shell — boot, login (online & offline), navigasi, status sinkron, antrean, tutup shift */
-const PAGES = {}, ACT = {}, INP = {}, CHG = {};
-const NAV = [
-  { id: 'dashboard', ic: '📊', t: 'Dashboard' }, { id: 'pos', ic: '🧾', t: 'Kasir' }, { id: 'riwayat', ic: '🕘', t: 'Riwayat' },
-  { id: 'menu', ic: '📖', t: 'Menu & Resep', own: 1 }, { id: 'stok', ic: '📦', t: 'Stok Bahan' }, { id: 'biaya', ic: '💸', t: 'Biaya' },
-  { id: 'laporan', ic: '📈', t: 'Laporan', own: 1 }, { id: 'pengaturan', ic: '⚙️', t: 'Pengaturan', own: 1 }
+/* MIE PEDIA v2.0.0 · shell — boot, login multi-cabang, navigasi, dashboard, tutup shift, antrean */
+
+const NAV_DEF = [
+  { id: 'dashboard', ic: '📊', lbl: 'Dashboard', allow: () => isOwner() || isInduk() },
+  { id: 'pos', ic: '🧾', lbl: 'Kasir', allow: () => true },
+  { id: 'riwayat', ic: '🕒', lbl: 'Riwayat', allow: () => true },
+  { id: 'menu', ic: '🍜', lbl: 'Menu & Resep', allow: () => isOwner() },
+  { id: 'stok', ic: '📦', lbl: 'Dapur & Stok', allow: () => isOwner() || isInduk() },
+  { id: 'biaya', ic: '💸', lbl: 'Biaya', allow: () => isOwner() || isInduk() },
+  { id: 'laporan', ic: '📈', lbl: 'Laporan', allow: () => isOwner() },
+  { id: 'pengaturan', ic: '⚙️', lbl: 'Pengaturan', allow: () => isOwner() }
 ];
-let cur = '', pendingRefresh = false, reloginOpen = false;
-const allowed = id => { const n = NAV.find(x => x.id === id); return !!n && (!n.own || isOwner()); };
 
-/* ---------- tema ---------- */
-function applyTheme(t) {
-  if (t) { try { localStorage.setItem('mp_theme', t); } catch (e) {} } else { try { t = localStorage.getItem('mp_theme'); } catch (e) {} if (!t && matchMedia && matchMedia('(prefers-color-scheme: dark)').matches) t = 'dark'; }
-  t = t || 'light'; document.documentElement.setAttribute('data-theme', t);
-  const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = t === 'dark' ? '#1b130e' : '#c2410c';
-  const b = $('#btnTheme'); if (b) b.textContent = t === 'dark' ? '☀️' : '🌙';
-}
-ACT.theme = () => applyTheme(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
-
-/* ---------- boot ---------- */
 async function boot() {
-  await loadState(); applyTheme();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-  bindGlobal(); startLoops();
-  if (S.user && S.token) { const exp = tokenExp(S.token); if (exp && exp < Date.now() && navigator.onLine) showLogin(S.user.username); else enterApp(); }
-  else showLogin();
+  bindGlobalEvents();
+  bindMoneyInputs(document);
+  await loadState();
+  updateThemeIcon();
+  updateStatusUI(navigator.onLine ? 'Online' : 'Mode offline', navigator.onLine ? 'ok' : 'bad');
   $('#boot').classList.add('hidden');
+  if (S.token && S.user) {
+    showApp();
+    startSyncLoop();
+    if (navigator.onLine) syncNow();
+  } else {
+    showLogin();
+    pingServer().then(() => fillLoginSelects());
+  }
 }
-function bindGlobal() {
-  document.addEventListener('click', e => { const el = e.target.closest('[data-act]'); if (!el) return; const f = ACT[el.dataset.act]; if (f) f(el, e); });
-  document.addEventListener('input', e => { const t = e.target; if (t.matches && t.matches('[data-money]')) fmtMoneyInput(t); const k = t.dataset && t.dataset.in; if (k && INP[k]) INP[k](t, e); });
-  document.addEventListener('change', e => { const k = e.target.dataset && e.target.dataset.ch; if (k && CHG[k]) CHG[k](e.target, e); });
-  document.addEventListener('focusout', () => { if (pendingRefresh) setTimeout(() => { if (!inputFocused()) { pendingRefresh = false; refresh(); } }, 200); });
-  $('#loginForm').addEventListener('submit', doLogin);
+
+function fillLoginSelects() {
+  const bSel = $('#lgCabang');
+  if (bSel) {
+    const list = branches().filter(b => b.aktif !== false);
+    bSel.innerHTML = list.map(b => '<option value="' + esc(b.id_cabang) + '">' + esc(b.nama) + (String(b.tipe).toUpperCase() === 'INDUK' ? ' (Induk · Dapur Utama)' : ' (Cabang · Kasir)') + '</option>').join('');
+    if (S.cabang && list.some(b => b.id_cabang === S.cabang)) bSel.value = S.cabang;
+  }
+  const sSel = $('#lgShift');
+  if (sSel) {
+    const shs = String(cfg().shift_list || (CFG.SHIFT_LIST || ['Pagi', 'Sore']).join(',')).split(',').map(x => x.trim()).filter(Boolean);
+    sSel.innerHTML = shs.map(x => '<option>' + esc(x) + '</option>').join('');
+  }
+  if ($('#lgCfg')) $('#lgCfg').classList.toggle('hidden', gasReady());
+}
+
+function showLogin() {
+  $('#app').classList.add('hidden');
+  $('#login').classList.remove('hidden');
+  fillLoginSelects();
+  updateStatusUI(navigator.onLine ? 'Online' : 'Offline', navigator.onLine ? 'ok' : 'bad');
+}
+
+function showApp() {
+  $('#login').classList.add('hidden');
+  $('#app').classList.remove('hidden');
+  renderChrome();
+  const allowed = NAV_DEF.filter(n => n.allow());
+  const defPage = isCabangKasir() ? 'pos' : (allowed.some(n => n.id === S.page) ? S.page : allowed[0].id);
+  go(defPage);
+  updateBadges();
+}
+
+function renderChrome() {
+  const br = curBranchObj();
+  const isIn = String(br.tipe).toUpperCase() === 'INDUK';
+  $('#sSia').textContent = cfg().namaUsaha || 'Mie Pedia';
+  $('#sBranchBox').innerHTML =
+    '<div class="bname">' + (isIn ? '🏠' : '🏪') + ' ' + esc(br.nama) + '</div>' +
+    '<div class="brole">' + (isOwner() ? 'Owner · Akses Semua Cabang' : (isIn ? 'Induk · Dapur Utama & Kasir' : 'Cabang · Khusus Penjualan (Kasir)')) + '</div>';
+
+  $('#uName').textContent = S.user ? S.user.nama : '—';
+  $('#uSub').textContent = S.user ? (S.user.role + ' · ' + S.user.username) : '—';
+  $('#uAv').textContent = (S.user && (S.user.nama || S.user.username) || 'MP').slice(0, 2).toUpperCase();
+
+  const bp = $('#branchPill');
+  bp.classList.remove('hidden', 'induk', 'cabang');
+  bp.classList.add(isIn ? 'induk' : 'cabang');
+  bp.querySelector('span').textContent = isIn ? 'Sri Bhawono (Induk)' : br.nama.replace(/^Mie Pedia\s+/i, '') + ' (Cabang)';
+
+  const sp = $('#shiftPill');
+  if (S.shift) {
+    sp.classList.remove('hidden');
+    sp.querySelector('span').textContent = 'Shift ' + S.shift.shift;
+  } else {
+    sp.classList.add('hidden');
+  }
+
+  const items = NAV_DEF.filter(n => n.allow());
+  $('#nav').innerHTML = items.map(n => '<button class="ni" data-act="go" data-p="' + n.id + '"><span class="ic">' + n.ic + '</span><span>' + n.lbl + '</span></button>').join('');
+  const quick = items.slice(0, 5);
+  $('#bnav').innerHTML = quick.map(n => '<button data-act="go" data-p="' + n.id + '"><span class="ic">' + n.ic + '</span><span>' + n.lbl + '</span></button>').join('');
+}
+
+function go(page) {
+  const item = NAV_DEF.find(n => n.id === page && n.allow());
+  if (!item) page = isCabangKasir() ? 'pos' : 'dashboard';
+  S.page = page;
+  saveState();
+  $$('.pg').forEach(p => p.classList.toggle('on', p.id === 'pg-' + page));
+  $$('#nav .ni, #bnav button').forEach(b => b.classList.toggle('on', b.dataset.p === page));
+  const mod = PAGES[page];
+  $('#pTitle').textContent = (mod && mod.title) || page;
+  $('#pSub').textContent = curBranchObj().nama + (isCabangKasir() ? ' · Mode Kasir Cabang' : (isOwner() ? ' · Panel Owner Multi-Cabang' : ' · Induk Dapur Utama'));
+  document.body.classList.remove('nav-open');
+  if (mod && mod.render) mod.render();
+}
+
+function refreshLivePage() {
+  renderChrome();
+  const mod = PAGES[S.page];
+  if (mod && mod.live && mod.render) mod.render();
+}
+
+function updateBadges() {
+  const qn = Q.length;
+  const qb = $('#qBadge');
+  if (qb) { qb.textContent = qn; qb.classList.toggle('hidden', !qn); }
+  const al = alerts();
+  const bn = $('#bellN');
+  if (bn) { bn.textContent = al.length; bn.classList.toggle('hidden', !al.length); }
+}
+
+function updateThemeIcon() {
+  const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+  const b = $('#btnTheme');
+  if (b) b.textContent = dark ? '☀️' : '🌙';
+}
+
+/* ---------- Dashboard (Multi-Cabang: Rekap Masing-Masing & Gabungan) ---------- */
+PAGES.dashboard = {
+  title: 'Dashboard', live: true,
+  render() {
+    const hari = todayStr();
+    const todayTrx = S.trx.filter(t => String(t.tanggal_waktu).substr(0, 10) === hari);
+    const viewCab = isOwner() ? (S.dashCabang || 'ALL') : curBranch();
+    const filtered = viewCab === 'ALL' ? todayTrx : todayTrx.filter(t => (t.cabang || 'SBW') === viewCab);
+    const a = aggLocal(filtered);
+    const allAgg = aggLocal(todayTrx);
+    const biayaHari = S.expenses.filter(e => e.status !== 'BATAL' && e.tanggal === hari && (viewCab === 'ALL' || (e.cabang || 'SBW') === viewCab)).reduce((s, e) => s + num(e.jumlah), 0);
+    const al = alerts();
+    const topM = Object.values(a.byMenu).sort((x, y) => y.qty - x.qty).slice(0, 6);
+
+    const brTabs = isOwner()
+      ? '<div class="tabs"><button class="tab' + (viewCab === 'ALL' ? ' on' : '') + '" data-act="dashCab" data-c="ALL">🌐 Gabungan (Semua)</button>' +
+        branches().map(b => '<button class="tab' + (viewCab === b.id_cabang ? ' on' : '') + '" data-act="dashCab" data-c="' + esc(b.id_cabang) + '">' + (b.tipe === 'INDUK' ? '🏠 ' : '🏪 ') + esc(b.nama) + '</button>').join('') + '</div>'
+      : '';
+
+    const perCabHTML = isOwner() && viewCab === 'ALL'
+      ? '<div class="card mb"><h3>Rekap Hari Ini Per Cabang &amp; Gabungan</h3><div class="tw"><table class="tbl"><thead><tr><th>Cabang</th><th>Tipe</th><th class="r">Pesanan</th><th class="r">Omzet</th><th class="r">HPP</th><th class="r">Laba Kotor</th></tr></thead><tbody>' +
+        branches().map(b => {
+          const c = allAgg.byCabang[b.id_cabang] || { n: 0, omzet: 0, hpp: 0, laba: 0 };
+          return '<tr class="click" data-act="dashCab" data-c="' + esc(b.id_cabang) + '"><td><b>' + esc(b.nama) + '</b></td><td><span class="chip ' + (b.tipe === 'INDUK' ? 'pri' : 'info') + '">' + esc(b.tipe) + '</span></td><td class="r">' + c.n + '</td><td class="r b">' + rp(c.omzet) + '</td><td class="r">' + rp(c.hpp) + '</td><td class="r" style="color:var(--ok)">' + rp(c.laba) + '</td></tr>';
+        }).join('') +
+        '<tr class="totrow"><td colspan="2">TOTAL GABUNGAN</td><td class="r">' + allAgg.n + '</td><td class="r">' + rp(allAgg.omzet) + '</td><td class="r">' + rp(allAgg.hpp) + '</td><td class="r">' + rp(allAgg.laba) + '</td></tr></tbody></table></div></div>'
+      : '';
+
+    const lowStok = S.bahan.filter(b => bahanStatus(b) !== 'ok').slice(0, 6);
+
+    $('#pg-dashboard').innerHTML = brTabs +
+      '<div class="row wrap mb"><div class="sm muted">Ringkasan hari ini (' + tglIndo(hari) + ') · <b>' + esc(branchLabel(viewCab)) + '</b></div><span class="sp"></span><button class="btn pri" data-act="go" data-p="pos">🧾 Buka Kasir</button>' + (isOwner() ? '<button class="btn" data-act="go" data-p="laporan">📈 Laporan Lengkap</button>' : '') + '</div>' +
+      '<div class="kpis">' +
+        '<div class="kpi pri"><div class="l">Penjualan Hari Ini</div><div class="v">' + rp(a.omzet) + '</div></div>' +
+        '<div class="kpi"><div class="l">Pesanan Sukses</div><div class="v">' + a.n + '</div></div>' +
+        (isOwner() ? '<div class="kpi"><div class="l">Laba Kotor</div><div class="v" style="color:var(--ok)">' + rp(a.laba) + '</div></div><div class="kpi"><div class="l">Biaya Hari Ini</div><div class="v">' + rp(biayaHari) + '</div></div>'
+          : '<div class="kpi"><div class="l">Tunai Masuk</div><div class="v">' + rp(a.byMetode.Tunai || 0) + '</div></div><div class="kpi"><div class="l">Non-Tunai</div><div class="v">' + rp(a.total - (a.byMetode.Tunai || 0)) + '</div></div>') +
+      '</div>' +
+      perCabHTML +
+      '<div class="two">' +
+        '<div class="card"><h3>Menu Terlaris Hari Ini</h3>' +
+          (topM.length ? '<div class="list">' + topM.map(m => '<div class="it"><div class="sp"><b>' + esc(m.nama) + '</b><div class="xs muted">' + fq(m.qty) + ' porsi</div></div><b>' + rp(m.omzet) + '</b></div>').join('') + '</div>' : '<div class="muted sm">Belum ada penjualan hari ini.</div>') +
+        '</div>' +
+        '<div class="card"><h3>Stok Dapur Utama (Sri Bhawono)</h3>' +
+          (lowStok.length ? '<div class="list">' + lowStok.map(b => '<div class="it"><div class="sp"><b>' + esc(b.nama) + '</b><div class="xs muted">Min ' + fq(b.stok_min) + ' ' + esc(b.satuan) + '</div></div><span class="chip ' + (bahanStatus(b) === 'habis' ? 'bad' : 'warn') + '">' + fq(b.stok) + ' ' + esc(b.satuan) + '</span></div>').join('') + '</div>' : '<div class="okbox">✓ Semua stok bahan dapur utama dalam kondisi aman.</div>') +
+          (al.length ? '<div class="hint mt">' + al.length + ' pemberitahuan aktif — klik ikon 🔔 di kanan atas.</div>' : '') +
+        '</div>' +
+      '</div>';
+  }
+};
+ACT.dashCab = el => { S.dashCabang = el.dataset.c; PAGES.dashboard.render(); };
+
+/* ---------- Global Actions & Events ---------- */
+function bindGlobalEvents() {
+  document.addEventListener('click', e => {
+    const el = e.target.closest('[data-act]');
+    if (!el) return;
+    const fn = ACT[el.dataset.act];
+    if (fn) fn(el, e);
+  });
+  document.addEventListener('input', e => {
+    const el = e.target.closest('[data-in]');
+    if (el && INP[el.dataset.in]) INP[el.dataset.in](el, e);
+  });
+  document.addEventListener('change', e => {
+    const el = e.target.closest('[data-ch]');
+    if (el && CHG[el.dataset.ch]) CHG[el.dataset.ch](el, e);
+  });
+
   $('#lgEye').onclick = () => { const i = $('#lgPass'); i.type = i.type === 'password' ? 'text' : 'password'; };
-  $('#lgDarurat').onclick = e => { e.preventDefault(); daruratDlg(); };
-}
-const inputFocused = () => { const a = document.activeElement; return a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && $('#pages').contains(a); };
-
-/* ---------- login ---------- */
-function showLogin(prefill) {
-  $('#app').classList.add('hidden'); $('#login').classList.remove('hidden');
-  const list = String(cfg().shift_list || '').split(',').map(s => s.trim()).filter(Boolean);
-  $('#lgShift').innerHTML = (list.length ? list : CFG.SHIFT_LIST).map(s => '<option>' + esc(s) + '</option>').join('');
-  $('#lgCash').value = rpn(S.lastModal || 300000); if (prefill) $('#lgUser').value = prefill; $('#lgPass').value = '';
-  $('#lgCfg').classList.toggle('hidden', !/GANTI/.test(CFG.GAS_URL)); $('#lgBtn').disabled = false; $('#lgBtn').textContent = '🔓 MASUK & BUKA SHIFT'; updateStatus();
-}
-const lgErr = m => { const e = $('#lgErr'); e.textContent = m || ''; e.classList.toggle('hidden', !m); };
-async function doLogin(e) {
-  e.preventDefault(); lgErr('');
-  const user = $('#lgUser').value.trim().toLowerCase(), pin = $('#lgPass').value, shift = $('#lgShift').value, modal = mv($('#lgCash')), view = $('#lgView').checked, btn = $('#lgBtn');
-  btn.disabled = true; btn.textContent = 'Memeriksa…';
-  try {
-    const res = await API('auth.login', { username: user, pin, shift, modal, buka: !view, id_shift: uid('SHF') }, { noAuth: true });
-    if (!res.success) { lgErr(res.message); return; }
-    const d = res.data, beda = !S.user || S.user.username !== d.user.username;
-    if (beda) { S.vers = {}; S.trxRow = 0; S.logRow = 0; S.trx = []; S.logs = []; S.kasOut = []; }
-    S.user = d.user; S.token = d.token; S.shift = d.shift || null; if (modal) S.lastModal = modal;
-    mergeSync(d.sync); await saveCred(user, pin, d.user, d.token, S.shift); saveState();
-    enterApp(); if (d.mustChange) pinDlg(true, pin); flushQ();
-  } catch (ex) {
-    if (ex instanceof NetErr) await offlineLogin(user, pin, view); else lgErr(ex.message);
-  } finally { btn.disabled = false; btn.textContent = '🔓 MASUK & BUKA SHIFT'; }
-}
-async function offlineLogin(user, pin, view) {
-  const c = await checkCred(user, pin);
-  if (!c) { lgErr('Tidak bisa terhubung. Login offline hanya untuk akun yang pernah masuk di perangkat ini dengan PIN yang benar.'); return; }
-  const tk = await kv.get('tok:' + user), butuhShift = c.user.role === 'Kasir' || !view;
-  if (butuhShift && !(tk && tk.shift && tk.shift.status === 'BUKA')) { lgErr('Shift baru hanya bisa dibuka saat online. Sambungkan internet sebentar, atau lanjutkan shift yang masih terbuka.'); return; }
-  S.user = c.user; S.token = tk ? tk.token : ''; S.shift = butuhShift ? tk.shift : null; enterApp(); toast('Masuk dalam mode offline', 'ok');
-}
-function daruratDlg() {
-  const m = openModal({ title: 'Akses darurat', body: '<p class="muted sm">Hanya jika semua akun terkunci / PIN Owner lupa. Kredensial ada di Execution log Apps Script saat setup.</p><div class="fld"><label>Nama pengguna</label><input class="in" id="dUser" autocomplete="off"></div><div class="fld"><label>Kata sandi</label><input class="in" id="dPass" type="password"></div><div id="dErr" class="err hidden"></div>', foot: '<button class="btn" data-x>Batal</button><button class="btn pri" id="dOk">Masuk</button>' });
-  $('#dOk', m.el).onclick = async () => {
-    try { const r = await call('auth.darurat', { username: $('#dUser', m.el).value, password: $('#dPass', m.el).value }, { noAuth: true }); const d = r.data;
-      S.vers = {}; S.trxRow = 0; S.logRow = 0; S.trx = []; S.user = d.user; S.token = d.token; S.shift = null; mergeSync(d.sync); saveState(); m.close(); enterApp(); toast('Masuk lewat akses darurat. Segera buat/ubah PIN Owner.', 'ok');
-    } catch (e) { const x = $('#dErr', m.el); x.textContent = needNet(e); x.classList.remove('hidden'); }
+  $('#lgView').onchange = () => {
+    const v = $('#lgView').checked;
+    $('#lgCash').disabled = v;
+    $('#lgShift').disabled = v;
+    $('#lgBtn').textContent = v ? '🔓 MASUK (LIHAT LAPORAN)' : '🔓 MASUK & BUKA SHIFT';
   };
-}
-
-/* ---------- kerangka ---------- */
-function enterApp() {
-  $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
-  S.kasOut = S.kasOut || []; S.held = S.held || [];
-  const u = S.user; $('#uName').textContent = u.nama || u.username; $('#uSub').textContent = u.role + (S.shift ? ' · Shift ' + S.shift.shift : ''); $('#uAv').textContent = (u.nama || u.username).slice(0, 2).toUpperCase();
-  $('#sSia').textContent = cfg().namaUsaha;
-  const own = isOwner(); $('#nav').innerHTML = NAV.filter(n => !n.own || own).map(n => '<button data-act="nav" data-id="' + n.id + '"><span class="ic">' + n.ic + '</span>' + esc(n.t) + '</button>').join('');
-  const bn = own ? ['dashboard', 'pos', 'menu', 'laporan'] : ['pos', 'riwayat', 'stok', 'biaya'];
-  $('#bnav').innerHTML = bn.map(id => { const n = NAV.find(x => x.id === id); return '<button data-act="nav" data-id="' + id + '"><span class="ic">' + n.ic + '</span>' + esc(n.t.split(' ')[0]) + '</button>'; }).join('') + '<button data-act="burger"><span class="ic">☰</span>Lainnya</button>';
-  applyTheme(); updateShiftPill(); go(own ? 'dashboard' : 'pos'); updateStatus(); syncSoon(); flushSoon();
-}
-function updateShiftPill() { const p = $('#shiftPill'); if (S.shift && S.shift.status === 'BUKA') { p.classList.remove('hidden'); p.lastElementChild.textContent = 'Shift ' + S.shift.shift; } else p.classList.add('hidden'); }
-function go(id) {
-  if (!allowed(id) || !PAGES[id]) id = isOwner() ? 'dashboard' : 'pos';
-  cur = id; $$('.pg').forEach(p => p.classList.toggle('on', p.id === 'pg-' + id));
-  $$('#nav button,#bnav button[data-id]').forEach(b => b.classList.toggle('on', b.dataset.id === id));
-  const P = PAGES[id]; $('#pTitle').textContent = P.title; $('#pSub').textContent = ''; P.render(); closeDrawer(); $('#pages').scrollTop = 0;
-}
-function refresh() {
-  updateStatus(); updateBell();
-  if (!cur || !PAGES[cur] || !S.user) return;
-  if (inputFocused()) { pendingRefresh = true; return; }
-  const P = PAGES[cur]; if (P.refresh) P.refresh(); else if (P.live) P.render();
-}
-ACT.nav = el => go(el.dataset.id);
-const closeDrawer = () => { $('#side').classList.remove('open'); $('#scrim').classList.remove('show'); };
-ACT.burger = () => { const o = $('#side').classList.toggle('open'); $('#scrim').classList.toggle('show', o); };
-
-/* ---------- status, lonceng, antrean ---------- */
-function updateStatus() {
-  const n = Q.filter(x => x.state === 'WAIT').length, rv = Q.filter(x => x.state === 'REVIEW').length;
-  const np = $('#netPill'); if (np) { np.classList.toggle('off', !ONLINE); np.lastElementChild.textContent = ONLINE ? 'Online' : 'Offline'; }
-  const el = $('#stSync'); if (!el) return; let cls = 'ok', txt;
-  if (!ONLINE) { cls = 'off'; txt = 'Offline' + (n ? ' · ' + n + ' menunggu' : ''); }
-  else if (n || flushing) { cls = 'wait'; txt = 'Mengirim ' + n + ' data…'; }
-  else if (syncing) { cls = 'wait'; txt = 'Sinkron…'; }
-  else txt = 'Online' + (S.lastSync ? ' · sinkron ' + jam(nowStr(new Date(S.lastSync))) : '');
-  if (rv) txt += ' · ' + rv + ' perlu tinjau';
-  el.className = 'stsync ' + cls; el.lastElementChild.textContent = txt;
-  const b = $('#qBadge'); if (b) { b.textContent = n + rv; b.classList.toggle('hidden', !(n + rv)); }
-}
-function updateBell() { const b = $('#bellN'); if (!b || !S.user) return; const n = alerts().length; b.textContent = n > 99 ? '99+' : n; b.classList.toggle('hidden', !n); }
-ACT.bell = () => {
-  const a = alerts(), cls = { bad: 'chip bad', warn: 'chip warn' };
-  openModal({ title: 'Pemberitahuan', body: a.length ? '<div class="list">' + a.map(x => '<div class="it"><span class="' + (cls[x.t] || 'chip') + '">' + x.ic + '</span><div class="sp">' + esc(x.x) + '</div></div>').join('') + '</div>' : '<div class="empty"><div class="big">✅</div>Semua aman. Tidak ada peringatan.</div>' });
-};
-ACT.queue = () => {
-  const m = openModal({ title: 'Antrean pengiriman', body: '', wide: true });
-  const draw = () => {
-    const lb = { WAIT: '<span class="chip warn">⏳ menunggu</span>', REVIEW: '<span class="chip bad">⚠ perlu tinjau</span>' };
-    m.setBody((ONLINE ? '' : '<div class="note mb">Perangkat offline. Data aman tersimpan dan terkirim otomatis saat internet kembali.</div>') + (Q.length ? '<div class="list">' + Q.map(it => '<div class="it"><div class="sp"><b>' + esc(it.label) + '</b><div class="xs muted">' + esc(it.user || '') + ' · ' + jam(nowStr(new Date(it.ts))) + (it.err ? ' · ' + esc(it.err) : '') + '</div></div>' + lb[it.state] + (it.state === 'REVIEW' ? '<button class="btn sm" data-act="qRetry" data-id="' + it.id + '">Coba lagi</button><button class="btn sm dng" data-act="qDrop" data-id="' + it.id + '">Buang</button>' : '') + '</div>').join('') + '</div>' : '<div class="empty"><div class="big">📤</div>Antrean kosong — semua data sudah terkirim.</div>'));
-    m.setFoot('<button class="btn" data-x>Tutup</button><button class="btn pri" data-act="qNow">Kirim sekarang</button>');
-  };
-  draw(); m._draw = draw; window._qm = m; m.el.addEventListener('click', () => setTimeout(draw, 120));
-};
-ACT.qNow = () => { ping(); flushQ(); syncSoon(); toast('Mencoba mengirim…'); };
-ACT.qRetry = el => { const it = Q.find(x => x.id === el.dataset.id); if (it) { it.state = 'WAIT'; it.err = ''; saveQ(); applyEffect(it); flushQ(); } };
-ACT.qDrop = async el => { const it = Q.find(x => x.id === el.dataset.id); if (!it || !(await confirmDlg('Buang data ini? Data tidak akan dikirim ke server.', { danger: true, ok: 'Buang' }))) return; Q = Q.filter(x => x !== it); if (it.action === 'trx.save') S.trx = S.trx.filter(t => t.id_transaksi !== it.data.id_transaksi); S.vers.Bahan = -1; saveQ(); saveState(); syncSoon(); refresh(); };
-
-/* ---------- sesi habis, PIN, tutup shift ---------- */
-function needRelogin() {
-  if (reloginOpen || !S.user) return; reloginOpen = true;
-  const m = openModal({ title: 'Sesi berakhir', sticky: true, onClose: () => { reloginOpen = false; },
-    body: '<p class="muted sm">Masukkan PIN <b>' + esc(S.user.username) + '</b> untuk melanjutkan. Data yang belum terkirim tetap aman.</p><div class="fld"><label>PIN</label><input class="in" id="rlPin" type="password" inputmode="numeric" autocomplete="off"></div><div id="rlErr" class="err hidden"></div>',
-    foot: '<button class="btn" id="rlOut">Keluar</button><button class="btn pri" id="rlOk">Lanjutkan</button>' });
-  $('#rlOut', m.el).onclick = () => { m.close(); doLogout(); };
-  $('#rlOk', m.el).onclick = async () => {
+  $('#loginForm').onsubmit = async e => {
+    e.preventDefault();
+    const err = $('#lgErr'); err.classList.add('hidden');
+    const btn = $('#lgBtn'); btn.disabled = true;
     try {
-      const r = await call('auth.login', { username: S.user.username, pin: $('#rlPin', m.el).value, shift: S.shift && S.shift.shift, modal: 0, buka: S.user.role === 'Kasir' || !!S.shift }, { noAuth: true });
-      S.token = r.data.token; if (r.data.shift) S.shift = r.data.shift; await kv.set('tok:' + S.user.username, { token: S.token, shift: S.shift }); saveState(); m.close(); toast('Sesi dipulihkan', 'ok'); flushQ(); syncSoon();
-    } catch (e) { const x = $('#rlErr', m.el); x.textContent = needNet(e); x.classList.remove('hidden'); }
+      const cabang = $('#lgCabang').value || 'SBW';
+      const buka = !$('#lgView').checked;
+      const r = await call('auth.login', {
+        username: $('#lgUser').value.trim(),
+        pin: $('#lgPass').value,
+        cabang,
+        shift: $('#lgShift').value,
+        modal: num($('#lgCash').value),
+        buka,
+        id_shift: uid('SHF')
+      });
+      S.token = r.data.token;
+      S.user = r.data.user;
+      S.cabang = r.data.cabang || cabang;
+      S.shift = r.data.shift || null;
+      applySync(r.data.sync);
+      $('#lgPass').value = '';
+      showApp();
+      startSyncLoop();
+      toast(r.message || 'Selamat datang!', 'ok');
+      if (r.data.mustChange) ACT.pin();
+    } catch (x) {
+      err.textContent = needNet(x);
+      err.classList.remove('hidden');
+    }
+    btn.disabled = false;
+  };
+  $('#lgDarurat').onclick = e => {
+    e.preventDefault();
+    const m = openModal({
+      title: 'Akses Darurat Owner',
+      body: '<div class="note mb">Gunakan nama pengguna &amp; kata sandi darurat yang tercetak di Log Apps Script saat setup.</div><div class="fld"><label>Nama pengguna</label><input class="in" id="drU" value="darurat"></div><div class="fld"><label>Kata sandi darurat</label><input class="in" id="drP" type="password"></div><div id="drErr" class="err hidden"></div>',
+      foot: '<button class="btn" data-x>Batal</button><button class="btn pri" id="drOk">Masuk</button>'
+    });
+    $('#drOk', m.el).onclick = async () => {
+      try {
+        const r = await call('auth.darurat', { username: $('#drU', m.el).value.trim(), password: $('#drP', m.el).value });
+        S.token = r.data.token; S.user = r.data.user; S.cabang = r.data.cabang || 'SBW'; S.shift = null;
+        applySync(r.data.sync); m.close(); showApp(); startSyncLoop(); toast('Masuk dengan akses darurat', 'ok');
+      } catch (x) { const er = $('#drErr', m.el); er.textContent = needNet(x); er.classList.remove('hidden'); }
+    };
   };
 }
-function pinDlg(forced, oldPin) {
-  const m = openModal({ title: forced ? 'Ganti PIN awal' : 'Ganti PIN', sticky: forced,
-    body: (forced ? '<div class="note mb">Demi keamanan, ganti PIN awal sekarang (minimal 6 karakter).</div>' : '') + (oldPin ? '' : '<div class="fld"><label>PIN lama</label><input class="in" id="pLama" type="password"></div>') + '<div class="fld"><label>PIN baru</label><input class="in" id="pBaru" type="password"></div><div class="fld"><label>Ulangi PIN baru</label><input class="in" id="pUlang" type="password"></div><div id="pErr" class="err hidden"></div>',
-    foot: (forced ? '' : '<button class="btn" data-x>Batal</button>') + '<button class="btn pri" id="pOk">Simpan PIN</button>' });
+
+ACT.go = el => go(el.dataset.p);
+ACT.burger = () => document.body.classList.toggle('nav-open');
+ACT.theme = () => {
+  const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  try { localStorage.setItem('mp_theme', next); } catch (_) {}
+  updateThemeIcon();
+};
+
+ACT.pin = () => {
+  const m = openModal({
+    title: 'Ganti PIN',
+    body: '<div class="fld"><label>PIN Lama</label><input class="in" id="pL" type="password"></div><div class="fld"><label>PIN Baru (min. 6 karakter)</label><input class="in" id="pB" type="password"></div><div class="fld"><label>Ulangi PIN Baru</label><input class="in" id="pB2" type="password"></div><div id="pErr" class="err hidden"></div>',
+    foot: '<button class="btn" data-x>Batal</button><button class="btn pri" id="pOk">Simpan PIN</button>'
+  });
   $('#pOk', m.el).onclick = async () => {
-    const lama = oldPin || $('#pLama', m.el).value, baru = $('#pBaru', m.el).value, x = $('#pErr', m.el); x.classList.add('hidden');
-    if (baru !== $('#pUlang', m.el).value) { x.textContent = 'Ulangi PIN tidak sama.'; x.classList.remove('hidden'); return; }
-    try { const r = await call('pin.ganti', { lama, baru }); S.token = r.data.token; await saveCred(S.user.username, baru, S.user, S.token, S.shift); saveState(); m.close(); toast('PIN diganti', 'ok'); }
-    catch (e) { x.textContent = needNet(e); x.classList.remove('hidden'); }
-  };
-}
-ACT.pin = () => pinDlg(false);
-function kasKeluarShift() { return (S.kasOut || []).filter(k => S.shift && k.shift_id === S.shift.id_shift); }
-function shiftStats() {
-  const sh = S.shift, list = S.trx.filter(t => t.shift_id === sh.id_shift && t.status !== 'VOID');
-  const tunai = list.filter(t => t.metode_bayar === 'Tunai').reduce((a, t) => a + num(t.total), 0), keluar = kasKeluarShift().reduce((a, k) => a + num(k.jumlah), 0);
-  return { n: list.length, omzet: list.reduce((a, t) => a + num(t.total), 0), tunai, keluar, seharusnya: num(sh.modal_awal) + tunai - keluar };
-}
-ACT.logout = () => {
-  if (!S.shift || S.shift.status !== 'BUKA') { confirmDlg('Keluar dari aplikasi?', { ok: 'Keluar' }).then(y => { if (y) doLogout(); }); return; }
-  const st = shiftStats(), kas = kasKeluarShift();
-  const m = openModal({ title: 'Tutup shift ' + S.shift.shift,
-    body: '<div class="kpis" style="grid-template-columns:1fr 1fr"><div class="kpi"><div class="l">Pesanan</div><div class="v">' + st.n + '</div></div><div class="kpi"><div class="l">Penjualan</div><div class="v">' + rp(st.omzet) + '</div></div></div>' +
-      '<div class="tw mb"><table class="tbl"><tr><td>Modal awal</td><td class="r">' + rp(S.shift.modal_awal) + '</td></tr><tr><td>+ Penjualan tunai</td><td class="r">' + rp(st.tunai) + '</td></tr><tr><td>− Pengeluaran dari kas laci' + (kas.length ? ' <span class="xs muted">(' + kas.length + ')</span>' : '') + '</td><td class="r">' + rp(st.keluar) + '</td></tr><tr><td><b>Kas seharusnya</b></td><td class="r b">' + rp(st.seharusnya) + '</td></tr></table></div>' +
-      '<div class="fld"><label>Uang fisik di laci (hitung manual) <span class="req">*</span></label><input class="in m" id="kFisik" data-money data-in="kasSel" inputmode="numeric" placeholder="0"></div><div id="kSel" class="hint">Isi jumlah uang yang Anda hitung.</div><div class="fld mt"><label>Catatan (opsional)</label><input class="in" id="kCat" maxlength="150" placeholder="mis. kurang 2.000 untuk parkir"></div>',
-    foot: '<button class="btn gh" id="kTanpa">Keluar tanpa tutup</button><span class="sp"></span><button class="btn" data-x>Batal</button><button class="btn pri" id="kOk">Tutup shift & keluar</button>' });
-  window._kasSeh = st.seharusnya;
-  $('#kTanpa', m.el).onclick = () => { m.close(); doLogout(); };
-  $('#kOk', m.el).onclick = async () => {
-    const f = $('#kFisik', m.el); if (!f.value) { toast('Isi uang fisik di laci', 'bad'); f.focus(); return; }
-    const ok = await confirmDlg('Tutup shift ' + S.shift.shift + '? Setelah ditutup, transaksi baru memerlukan shift baru.', { ok: 'Ya, tutup' }); if (!ok) return;
-    enqueue('shift.close', { id_shift: S.shift.id_shift, kas_fisik: mv(f), catatan: $('#kCat', m.el).value, selesai: nowStr() }, 'Tutup shift ' + S.shift.shift);
-    S.shift.status = 'TUTUP'; await kv.set('tok:' + S.user.username, { token: S.token, shift: null }); m.close(); await flushQ(); doLogout(true);
+    const l = $('#pL', m.el).value, b = $('#pB', m.el).value, b2 = $('#pB2', m.el).value;
+    if (b !== b2) { $('#pErr', m.el).textContent = 'Konfirmasi PIN baru tidak cocok.'; $('#pErr', m.el).classList.remove('hidden'); return; }
+    try {
+      const r = await call('pin.ganti', { lama: l, baru: b });
+      S.token = r.data.token; saveState(); m.close(); toast('PIN berhasil diganti', 'ok');
+    } catch (x) { $('#pErr', m.el).textContent = needNet(x); $('#pErr', m.el).classList.remove('hidden'); }
   };
 };
-INP.kasSel = el => { const s = mv(el) - (window._kasSeh || 0), h = $('#kSel'); h.className = 'hint'; h.innerHTML = !el.value ? 'Isi jumlah uang yang Anda hitung.' : s === 0 ? '<span style="color:var(--ok)">✓ Sesuai</span>' : '<b style="color:var(--bad)">Selisih ' + rp(s) + (s < 0 ? ' (kurang)' : ' (lebih)') + '</b>'; };
-function doLogout(tutup) {
-  S.token = ''; S.user = null; S.shift = null; S.kasOut = tutup ? [] : S.kasOut; saveState(); cur = ''; closeDrawer(); $$('#mroot .ov').forEach(o => o.remove()); showLogin(); if (tutup) toast('Shift ditutup. Laporan dikirim ke Owner jika email aktif.', 'ok');
-}
+
+ACT.bell = () => {
+  const al = alerts();
+  openModal({
+    title: 'Pemberitahuan (' + al.length + ')',
+    body: al.length ? '<div class="list">' + al.map(a => '<div class="it"><span>' + a.ic + '</span><span class="sp sm">' + esc(a.x) + '</span><span class="chip ' + a.t + '">' + (a.t === 'bad' ? 'Penting' : 'Perhatian') + '</span></div>').join('') + '</div>' : '<div class="okbox">Tidak ada pemberitahuan. Semua berjalan normal.</div>',
+    foot: '<button class="btn pri" data-x>Tutup</button>'
+  });
+};
+
+ACT.queue = () => {
+  const m = openModal({
+    title: 'Antrean Pengiriman (' + Q.length + ')',
+    body: Q.length
+      ? '<div class="list">' + Q.map(q => '<div class="it"><div class="sp"><b>' + esc(q.label) + '</b><div class="xs muted">' + esc(q.ts) + (q.err ? ' · <span style="color:var(--bad)">' + esc(q.err) + '</span>' : '') + '</div></div><span class="chip ' + (q.state === 'REVIEW' ? 'bad' : 'warn') + '">' + esc(q.state) + '</span></div>').join('') + '</div>'
+      : '<div class="okbox">✓ Semua data sudah terkirim ke server.</div>',
+    foot: '<button class="btn" data-x>Tutup</button>' + (Q.length ? '<button class="btn pri" id="qSend">Kirim ulang sekarang</button>' : '<button class="btn" id="qSync">Sinkronkan</button>')
+  });
+  const qs = $('#qSend', m.el);
+  if (qs) qs.onclick = async () => { Q.forEach(x => { x.state = 'WAIT'; x.err = ''; }); saveState(); m.close(); await syncNow(); };
+  const qy = $('#qSync', m.el);
+  if (qy) qy.onclick = async () => { m.close(); await syncNow(); };
+};
+
+ACT.logout = async () => {
+  if (!S.shift) {
+    const ok = await confirmDlg('Keluar dari aplikasi sekarang?', { title: 'Keluar', ok: 'Keluar' });
+    if (!ok) return;
+    resetSession(); showLogin(); return;
+  }
+  const sh = S.shift;
+  const list = S.trx.filter(t => t.shift_id === sh.id_shift && t.status !== 'VOID');
+  const tunai = list.filter(t => t.metode_bayar === 'Tunai').reduce((s, t) => s + num(t.total), 0);
+  const biaya = S.expenses.filter(e => e.shift_id === sh.id_shift && e.sumber === 'Kas Laci' && e.status !== 'BATAL').reduce((s, e) => s + num(e.jumlah), 0);
+  const beli = S.purchases.filter(p => p.shift_id === sh.id_shift && p.sumber === 'Kas Laci' && p.status !== 'BATAL').reduce((s, p) => s + num(p.dibayar), 0);
+  const est = num(sh.modal_awal) + tunai - biaya - beli;
+
+  const m = openModal({
+    title: 'Tutup Shift — ' + branchLabel(sh.cabang || curBranch()),
+    body: '<div class="list mb">' +
+      '<div class="it"><span class="sp">Shift</span><b>' + esc(sh.shift) + ' (' + esc(sh.nama) + ')</b></div>' +
+      '<div class="it"><span class="sp">Modal awal</span><b>' + rp(sh.modal_awal) + '</b></div>' +
+      '<div class="it"><span class="sp">+ Penjualan tunai (' + list.filter(t => t.metode_bayar === 'Tunai').length + ' trx)</span><b>' + rp(tunai) + '</b></div>' +
+      (biaya ? '<div class="it"><span class="sp">− Biaya dari kas</span><b>' + rp(biaya) + '</b></div>' : '') +
+      (beli ? '<div class="it"><span class="sp">− Belanja dari kas</span><b>' + rp(beli) + '</b></div>' : '') +
+      '<div class="it"><span class="sp"><b>Kas seharusnya</b></span><b style="color:var(--primary)">' + rp(est) + '</b></div>' +
+    '</div>' +
+    '<div class="fld"><label>Uang fisik di laci (Rp) <span class="req">*</span></label><input class="in m" id="shFisik" data-money inputmode="numeric" placeholder="Hitung uang tunai di laci"></div>' +
+    '<div class="fld"><label>Catatan shift (opsional)</label><input class="in" id="shCat" placeholder="mis. uang pecahan kecil habis"></div>' +
+    '<div id="shErr" class="err hidden"></div>',
+    foot: '<button class="btn" data-x>Batal</button><button class="btn" id="shOutOnly">Keluar tanpa tutup shift</button><button class="btn pri" id="shOk">Tutup Shift &amp; Keluar</button>'
+  });
+  $('#shOutOnly', m.el).onclick = () => { m.close(); resetSession(); showLogin(); };
+  $('#shOk', m.el).onclick = async () => {
+    const raw = $('#shFisik', m.el).value;
+    if (!raw.trim()) { $('#shErr', m.el).textContent = 'Isi jumlah uang fisik di laci.'; $('#shErr', m.el).classList.remove('hidden'); return; }
+    const payload = { id_shift: sh.id_shift, kas_fisik: num(raw), catatan: $('#shCat', m.el).value.trim(), selesai: nowStr() };
+    try {
+      await flushQueue();
+      await call('shift.close', payload, { timeout: 30000 });
+      m.close(); toast('Shift ditutup & laporan terkirim', 'ok'); resetSession(); showLogin();
+    } catch (x) {
+      if (!navigator.onLine) {
+        enqueue('shift.close', payload, 'Tutup shift ' + sh.shift);
+        m.close(); toast('Tutup shift masuk antrean offline', 'ok'); resetSession(); showLogin();
+      } else {
+        $('#shErr', m.el).textContent = needNet(x); $('#shErr', m.el).classList.remove('hidden');
+      }
+    }
+  };
+};
